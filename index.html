@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canlı Altyazı</title>
+<link rel="stylesheet" href="style.css">
+<main>
+<header><p>ERKEN PROTOTİP</p><h1>Canlı Altyazı</h1><p>Bir video aç veya örnek altyazı akışını dene.</p></header>
+<section class="screen" aria-label="Video ve altyazı">
+  <video id="video" controls playsinline hidden></video>
+  <div id="empty">Henüz video seçilmedi</div>
+  <p id="caption" aria-hidden="true"></p>
+</section>
+<nav aria-label="Altyazı kontrolleri">
+  <label class="file">Yerel video seç<input id="file" type="file" accept="video/*"></label>
+  <label>Konuşma dili <select id="lang"><option value="tr-TR">Türkçe</option><option value="en-US">İngilizce</option><option value="de-DE">Almanca</option></select></label>
+  <button id="demo" type="button">Örnek altyazıyı dene</button>
+  <button id="start" type="button">Mikrofonu başlat</button>
+  <button id="stop" type="button" disabled>Durdur</button>
+</nav>
+<p id="status" role="status">Hazır.</p>
+<details><summary>Mikrofon ve gizlilik</summary><p>Mikrofon film dosyasının sesini doğrudan almaz; ortam sesini ve hoparlörü duyar. Bu prototip sesi kaydetmez, ancak tarayıcı konuşmayı işlemek için sesi kendi sağlayıcısına gönderebilir. Yalnızca izinli sesle dene. Çeviri henüz yok.</p></details>
+</main>
+<script type="module" src="app.mjs"></script>
+</html>
