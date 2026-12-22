@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleExecutable</key><string>Captionlet</string>
+  <key>CFBundleIdentifier</key><string>com.ardatas.live-movie-captions</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>Captionlet</string>
+  <key>CFBundleDisplayName</key><string>Captionlet</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>14.2</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAudioCaptureUsageDescription</key><string>Captionlet transcribes only Mac playback audio when you press Start. It does not record your microphone or screen.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Captionlet creates same-language live subtitles on this Mac. Speech recognition is restricted to on-device processing.</string>
+</dict>
+</plist>
