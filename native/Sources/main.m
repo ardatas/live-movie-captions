@@ -3,6 +3,8 @@
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import "SystemAudioTap.h"
+#import "LanguagePacks.h"
+#import "VoskCaptionSession.h"
 #include <math.h>
 #include <stdio.h>
 #include <dispatch/dispatch.h>
@@ -36,6 +38,16 @@ static NSString *CaptionTail(NSString *text) {
     NSPopUpButton *_languages;
     NSButton *_toggle;
     NSButton *_preview;
+    NSButton *_manage;
+    NSWindow *_packWindow;
+    NSMutableArray<NSButton *> *_packButtons;
+    NSTextField *_packStatus;
+    NSProgressIndicator *_packProgress;
+    NSButton *_cancelPack;
+    LanguagePacks *_packs;
+    NSSet<NSString *> *_shownPackIDs;
+    CaptionletPack *_previousActivePack;
+    VoskCaptionSession *_vosk;
     NSStatusItem *_menuItem;
     NSMenuItem *_menuToggle;
     SystemAudioTap *_tap;
@@ -63,15 +75,22 @@ static NSString *CaptionTail(NSString *text) {
     (void)sender; (void)visible; [self showControls:nil]; return YES;
 }
 - (void)applicationWillTerminate:(NSNotification *)notification {
-    (void)notification; [self stopWithMessage:nil];
+    (void)notification; [_packs cancel]; [self stopWithMessage:nil];
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
+    _packs=[LanguagePacks new];
+    __weak CaptionApp *weakSelf=self;
+    _packs.changed=^{ [weakSelf packStateChanged]; };
     [self setupApplicationMenu];
     [self setupOverlay];
     [self setupControls];
     [self setupStatusMenu];
     [self showControls:nil];
+    if (![NSUserDefaults.standardUserDefaults boolForKey:@"CaptionletLanguageSetupSeen"]) {
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"CaptionletLanguageSetupSeen"];
+        [self manageLanguages:nil];
+    }
 }
 
 - (void)setupApplicationMenu {
@@ -80,6 +99,9 @@ static NSString *CaptionTail(NSString *text) {
     [bar addItem:root];
     NSMenu *app = [[NSMenu alloc] initWithTitle:AppName];
     NSMenuItem *quit = [[NSMenuItem alloc] initWithTitle:@"Quit Captionlet" action:@selector(terminate:) keyEquivalent:@"q"];
+    NSMenuItem *manage=[[NSMenuItem alloc] initWithTitle:@"Manage languages…" action:@selector(manageLanguages:) keyEquivalent:@","];
+    manage.target=self; [app addItem:manage];
+    [app addItem:NSMenuItem.separatorItem];
     [app addItem:quit];
     root.submenu = app;
     NSApp.mainMenu = bar;
@@ -87,7 +109,9 @@ static NSString *CaptionTail(NSString *text) {
 
 - (void)setupStatusMenu {
     _menuItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
-    _menuItem.button.title = @"CC";
+    NSImage *menuIcon=[[NSImage alloc] initWithContentsOfURL:[[NSBundle mainBundle] URLForResource:@"captionlet-menubar-template" withExtension:@"png"]];
+    if (menuIcon) { menuIcon.template=YES; menuIcon.size=NSMakeSize(18,18); _menuItem.button.image=menuIcon; _menuItem.button.imagePosition=NSImageLeft; }
+    _menuItem.button.title = menuIcon?@"":@"CC";
     _menuItem.button.toolTip = @"Captionlet (inactive)";
     NSMenu *menu = [[NSMenu alloc] initWithTitle:AppName];
     NSMenuItem *controls = [[NSMenuItem alloc] initWithTitle:@"Open Captionlet" action:@selector(showControls:) keyEquivalent:@""];
@@ -96,6 +120,8 @@ static NSString *CaptionTail(NSString *text) {
     _menuToggle = [[NSMenuItem alloc] initWithTitle:@"Start live captions" action:@selector(toggle:) keyEquivalent:@""];
     _menuToggle.target = self;
     [menu addItem:_menuToggle];
+    NSMenuItem *manage=[[NSMenuItem alloc] initWithTitle:@"Manage languages…" action:@selector(manageLanguages:) keyEquivalent:@""];
+    manage.target=self; [menu addItem:manage];
     [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *quit = [[NSMenuItem alloc] initWithTitle:@"Quit" action:@selector(terminate:) keyEquivalent:@"q"];
     [menu addItem:quit];
@@ -110,7 +136,7 @@ static NSString *CaptionTail(NSString *text) {
 }
 
 - (void)setupControls {
-    _controls = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 324)
+    _controls = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 550, 369)
                                             styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable)
                                               backing:NSBackingStoreBuffered defer:NO];
     _controls.title = AppName;
@@ -118,61 +144,173 @@ static NSString *CaptionTail(NSString *text) {
     _controls.delegate = self;
     [_controls center];
     NSView *view = _controls.contentView;
-    NSTextField *headline = [self label:@"Captionlet" frame:NSMakeRect(28, 268, 444, 40) font:[NSFont systemFontOfSize:32 weight:NSFontWeightSemibold]];
+    NSTextField *headline = [self label:@"Captionlet" frame:NSMakeRect(28, 313, 494, 40) font:[NSFont systemFontOfSize:32 weight:NSFontWeightSemibold]];
     [view addSubview:headline];
     NSTextField *summary = [NSTextField wrappingLabelWithString:@"Live words for whatever you’re listening to. The captions stay in the original language."];
-    summary.frame = NSMakeRect(30, 218, 436, 47);
+    summary.frame = NSMakeRect(30, 263, 486, 47);
     summary.font = [NSFont systemFontOfSize:15];
     summary.textColor = NSColor.secondaryLabelColor;
     [view addSubview:summary];
 
-    NSTextField *languageLabel = [self label:@"Spoken language" frame:NSMakeRect(30, 179, 146, 22) font:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium]];
+    NSTextField *languageLabel = [self label:@"Spoken language" frame:NSMakeRect(30, 226, 146, 22) font:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium]];
     [view addSubview:languageLabel];
-    _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(181, 175, 285, 30) pullsDown:NO];
-    NSArray<NSLocale *> *locales = [SFSpeechRecognizer.supportedLocales.allObjects sortedArrayUsingComparator:^NSComparisonResult(NSLocale *a, NSLocale *b) {
-        return [a.localeIdentifier localizedCaseInsensitiveCompare:b.localeIdentifier];
-    }];
-    for (NSLocale *locale in locales) {
-        NSString *identifier = locale.localeIdentifier;
-        NSString *name = [[NSLocale localeWithLocaleIdentifier:@"en-US"] displayNameForKey:NSLocaleIdentifier value:identifier] ?: identifier;
-        NSString *title = [NSString stringWithFormat:@"%@ (%@)", name, identifier];
-        [_languages addItemWithTitle:title];
-        _languages.lastItem.representedObject = identifier;
-        _languages.lastItem.toolTip = @"Availability of offline recognition is checked before starting.";
-    }
-    NSInteger defaultIndex = 0;
-    for (NSInteger i = 0; i < _languages.numberOfItems; i++) {
-        NSString *candidate = [[_languages itemAtIndex:i].representedObject stringByReplacingOccurrencesOfString:@"_" withString:@"-"];
-        if ([candidate caseInsensitiveCompare:DefaultLocale] == NSOrderedSame) { defaultIndex = i; break; }
-    }
-    if (_languages.numberOfItems) [_languages selectItemAtIndex:defaultIndex];
+    _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(181, 222, 335, 30) pullsDown:NO];
+    [self refreshLanguagePicker];
+    _languages.target=self; _languages.action=@selector(languageSelected:);
     [view addSubview:_languages];
+    _manage=[NSButton buttonWithTitle:@"Manage languages…" target:self action:@selector(manageLanguages:)];
+    _manage.frame=NSMakeRect(181, 183, 335, 35);
+    _manage.bezelStyle=NSBezelStyleRounded; [view addSubview:_manage];
 
     _toggle = [NSButton buttonWithTitle:@"Start captions" target:self action:@selector(toggle:)];
-    _toggle.frame = NSMakeRect(26, 123, 236, 42);
+    _toggle.frame = NSMakeRect(26, 134, 270, 42);
     _toggle.bezelStyle = NSBezelStyleRounded;
     _toggle.keyEquivalent = @"\r";
     _toggle.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
     [view addSubview:_toggle];
     _preview = [NSButton buttonWithTitle:@"Preview overlay" target:self action:@selector(preview:)];
-    _preview.frame = NSMakeRect(277, 123, 191, 42);
+    _preview.frame = NSMakeRect(308, 134, 210, 42);
     _preview.bezelStyle = NSBezelStyleRounded;
     [view addSubview:_preview];
 
     _status = [NSTextField wrappingLabelWithString:@"Off. No audio is being captured."];
-    _status.frame = NSMakeRect(30, 77, 438, 43);
+    _status.frame = NSMakeRect(30, 86, 488, 43);
     _status.textColor = NSColor.secondaryLabelColor;
     _status.font = [NSFont systemFontOfSize:13];
     [view addSubview:_status];
-    NSBox *line = [[NSBox alloc] initWithFrame:NSMakeRect(30, 67, 436, 2)];
+    NSBox *line = [[NSBox alloc] initWithFrame:NSMakeRect(30, 74, 486, 2)];
     line.boxType = NSBoxSeparator;
     [view addSubview:line];
     NSTextField *privacy = [NSTextField wrappingLabelWithString:@"System playback audio only. No microphone or screen recording. Speech stays on this Mac; no transcript history."];
-    privacy.frame = NSMakeRect(30, 18, 436, 38);
+    privacy.frame = NSMakeRect(30, 20, 486, 38);
     privacy.font = [NSFont systemFontOfSize:12];
     privacy.textColor = NSColor.secondaryLabelColor;
     [view addSubview:privacy];
 }
+
+- (void)languageSelected:(id)sender {
+    (void)sender;
+    NSString *selection=_languages.selectedItem.representedObject;
+    if (selection) [NSUserDefaults.standardUserDefaults setObject:selection forKey:@"CaptionletSelectedLanguage"];
+}
+
+- (void)refreshLanguagePicker {
+    NSString *previous=_languages.selectedItem.representedObject ?: [NSUserDefaults.standardUserDefaults stringForKey:@"CaptionletSelectedLanguage"];
+    [_languages removeAllItems];
+    NSMutableSet *installedIDs=[NSMutableSet set];
+    for (CaptionletPack *pack in [CaptionletPack catalog]) {
+        if (![_packs isInstalled:pack]) continue;
+        [installedIDs addObject:pack.identifier];
+        [_languages addItemWithTitle:[NSString stringWithFormat:@"%@ · Captionlet pack",pack.title]];
+        _languages.lastItem.representedObject=[@"pack:" stringByAppendingString:pack.identifier];
+        _languages.lastItem.toolTip=@"App-owned model. Works offline after installation.";
+    }
+    _shownPackIDs=[installedIDs copy];
+    NSArray<NSLocale *> *locales=[SFSpeechRecognizer.supportedLocales.allObjects sortedArrayUsingComparator:^NSComparisonResult(NSLocale *a,NSLocale *b) {
+        return [a.localeIdentifier localizedCaseInsensitiveCompare:b.localeIdentifier];
+    }];
+    for (NSLocale *locale in locales) {
+        SFSpeechRecognizer *recognizer=[[SFSpeechRecognizer alloc] initWithLocale:locale];
+        if (!recognizer.supportsOnDeviceRecognition) continue;
+        NSString *identifier=locale.localeIdentifier;
+        NSString *name=[[NSLocale localeWithLocaleIdentifier:@"en-US"] displayNameForKey:NSLocaleIdentifier value:identifier] ?: identifier;
+        [_languages addItemWithTitle:[NSString stringWithFormat:@"%@ · Apple (system)",name]];
+        _languages.lastItem.representedObject=[@"apple:" stringByAppendingString:identifier];
+        _languages.lastItem.toolTip=@"Apple manages this language asset; availability is checked before starting.";
+    }
+    NSInteger selected=-1, german=-1;
+    for (NSInteger i=0;i<_languages.numberOfItems;i++) {
+        NSString *candidate=[_languages itemAtIndex:i].representedObject;
+        if ([candidate isEqual:previous]) selected=i;
+        if ([[candidate stringByReplacingOccurrencesOfString:@"_" withString:@"-"] caseInsensitiveCompare:[@"apple:" stringByAppendingString:DefaultLocale]]==NSOrderedSame) german=i;
+    }
+    if (selected>=0) [_languages selectItemAtIndex:selected];
+    else if (_languages.numberOfItems) {
+        NSString *first=[_languages itemAtIndex:0].representedObject;
+        [_languages selectItemAtIndex:([first hasPrefix:@"pack:"]||german<0)?0:german];
+    }
+    if (!_languages.numberOfItems) {
+        [_languages addItemWithTitle:@"Download a language first"];
+        _languages.lastItem.representedObject=nil;
+    }
+}
+
+- (void)manageLanguages:(id)sender {
+    (void)sender;
+    if (_starting || _capturing) { _status.stringValue=@"Stop captions before managing languages."; return; }
+    if (!_packWindow) {
+        _packWindow=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,610,440)
+            styleMask:(NSWindowStyleMaskTitled|NSWindowStyleMaskClosable) backing:NSBackingStoreBuffered defer:NO];
+        _packWindow.title=@"Captionlet · Language packs"; _packWindow.releasedWhenClosed=NO;
+        [_packWindow center];
+        NSView *body=_packWindow.contentView;
+        [body addSubview:[self label:@"Make Captionlet yours" frame:NSMakeRect(24,386,560,40) font:[NSFont systemFontOfSize:27 weight:NSFontWeightSemibold]]];
+        NSTextField *description=[NSTextField wrappingLabelWithString:@"Download only the spoken languages you want. Captionlet packs run offline and can be deleted here. Apple’s separate system-managed languages are available in the main menu and aren’t deleted by Captionlet."];
+        description.frame=NSMakeRect(24,326,562,58); description.font=[NSFont systemFontOfSize:13]; description.textColor=NSColor.secondaryLabelColor; [body addSubview:description];
+        _packButtons=[NSMutableArray array];
+        NSArray *catalog=[CaptionletPack catalog];
+        for (NSInteger i=0;i<(NSInteger)catalog.count;i++) {
+            CaptionletPack *pack=catalog[i]; CGFloat y=287-i*38;
+            [body addSubview:[self label:pack.title frame:NSMakeRect(28,y+4,200,25) font:[NSFont systemFontOfSize:15 weight:NSFontWeightMedium]]];
+            [body addSubview:[self label:[NSString stringWithFormat:@"~%ld MB transfer",(long)pack.approxMB] frame:NSMakeRect(235,y+4,160,25) font:[NSFont systemFontOfSize:12]]];
+            NSButton *button=[NSButton buttonWithTitle:@"Download" target:self action:@selector(packAction:)];
+            button.frame=NSMakeRect(424,y,158,32); button.tag=i; button.bezelStyle=NSBezelStyleRounded;
+            [_packButtons addObject:button]; [body addSubview:button];
+        }
+        _packStatus=[NSTextField wrappingLabelWithString:_packs.message];
+        _packStatus.frame=NSMakeRect(24,31,420,43); _packStatus.textColor=NSColor.secondaryLabelColor; _packStatus.font=[NSFont systemFontOfSize:12]; [body addSubview:_packStatus];
+        _packProgress=[[NSProgressIndicator alloc] initWithFrame:NSMakeRect(28,16,390,12)];
+        _packProgress.indeterminate=NO; _packProgress.minValue=0; _packProgress.maxValue=1; _packProgress.hidden=YES; [body addSubview:_packProgress];
+        _cancelPack=[NSButton buttonWithTitle:@"Cancel download" target:self action:@selector(cancelPack:)];
+        _cancelPack.frame=NSMakeRect(424,24,158,32); _cancelPack.bezelStyle=NSBezelStyleRounded; [body addSubview:_cancelPack];
+    }
+    [self packStateChanged];
+    [NSApp activateIgnoringOtherApps:YES]; [_packWindow makeKeyAndOrderFront:nil];
+}
+
+- (void)packStateChanged {
+    NSArray *catalog=[CaptionletPack catalog];
+    for (NSUInteger i=0;i<_packButtons.count;i++) {
+        CaptionletPack *pack=catalog[i]; NSButton *button=_packButtons[i];
+        BOOL installed=[_packs isInstalled:pack], hasFiles=[_packs hasPackFiles:pack];
+        button.title=installed?@"Delete":(hasFiles?@"Remove incomplete":(_packs.active==pack?@"Installing…":@"Download"));
+        button.enabled=!_packs.active && !_starting && !_capturing;
+        button.toolTip=hasFiles?@"Remove the actual model files from this Mac.":@"Download this language model over HTTPS.";
+    }
+    _packStatus.stringValue=_packs.message ?: @"";
+    _packProgress.hidden=(_packs.active==nil);
+    _packProgress.doubleValue=_packs.progress;
+    _cancelPack.hidden=(_packs.active==nil);
+    NSMutableSet *installedIDs=[NSMutableSet set];
+    for (CaptionletPack *pack in catalog) if ([_packs isInstalled:pack]) [installedIDs addObject:pack.identifier];
+    if (!_starting && !_capturing && ![_shownPackIDs isEqualToSet:installedIDs]) {
+        [self refreshLanguagePicker];
+        if (_previousActivePack && [installedIDs containsObject:_previousActivePack.identifier]) {
+            NSString *selection=[@"pack:" stringByAppendingString:_previousActivePack.identifier];
+            for (NSMenuItem *item in _languages.itemArray) if ([item.representedObject isEqual:selection]) {
+                [_languages selectItem:item]; [self languageSelected:nil]; break;
+            }
+        }
+    }
+    _previousActivePack=_packs.active;
+    [self updateControls];
+}
+
+- (void)packAction:(NSButton *)button {
+    if (_starting || _capturing || _packs.active) return;
+    NSArray *catalog=[CaptionletPack catalog];
+    if (button.tag<0 || (NSUInteger)button.tag>=catalog.count) return;
+    CaptionletPack *pack=catalog[(NSUInteger)button.tag];
+    if (![_packs hasPackFiles:pack]) { [_packs download:pack]; return; }
+    NSAlert *alert=[NSAlert new]; alert.messageText=[NSString stringWithFormat:@"Delete %@ from this Mac?",pack.title];
+    alert.informativeText=@"This removes the downloaded model files, not Apple's separate system speech assets. You can download it again later.";
+    [alert addButtonWithTitle:@"Delete pack"]; [alert addButtonWithTitle:@"Cancel"];
+    if ([alert runModal]==NSAlertFirstButtonReturn) {
+        NSError *error=nil;
+        if (![_packs remove:pack error:&error]) _packStatus.stringValue=error.localizedDescription?:@"Cannot remove pack.";
+    }
+}
+- (void)cancelPack:(id)sender { (void)sender; [_packs cancel]; }
 
 - (void)setupOverlay {
     _overlay = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 760, 104)
@@ -248,22 +386,37 @@ static NSString *CaptionTail(NSString *text) {
     BOOL active = _starting || _capturing;
     _toggle.title = active ? @"Stop captions" : @"Start captions";
     _menuToggle.title = active ? @"Stop captions" : @"Start live captions";
-    _menuItem.button.title = active ? @"CC ●" : @"CC";
+    _menuItem.button.title = _menuItem.button.image ? (active?@"●":@"") : (active?@"CC ●":@"CC");
     _menuItem.button.toolTip = _capturing ? @"Captionlet is capturing system audio locally" : (_starting ? @"Captionlet is starting" : @"Captionlet (inactive)");
     _languages.enabled = !active;
     _preview.enabled = !active;
+    _manage.enabled = !active;
+    _toggle.enabled = active || !_packs.active;
+    for (NSButton *button in _packButtons) button.enabled=!active && !_packs.active;
 }
 
 - (void)toggle:(id)sender {
     (void)sender;
     if (_capturing || _starting) { [self stopWithMessage:nil]; return; }
+    if (_packs.active) { _status.stringValue=@"Finish or cancel the language download first."; return; }
+    [_packWindow orderOut:nil];
     [self begin];
 }
 
 - (void)begin {
     [self showCaption:nil];
-    NSString *identifier = _languages.selectedItem.representedObject;
-    if (!identifier) { _status.stringValue = @"Choose an available speech language first."; return; }
+    NSString *selection = _languages.selectedItem.representedObject;
+    if (!selection) { _status.stringValue=@"Choose or download a speech language first."; [self manageLanguages:nil]; return; }
+    [self languageSelected:nil];
+    if ([selection hasPrefix:@"pack:"]) {
+        NSString *identifier=[selection substringFromIndex:5];
+        for (CaptionletPack *pack in [CaptionletPack catalog]) {
+            if ([pack.identifier isEqual:identifier] && [_packs isInstalled:pack]) { [self beginPack:pack]; return; }
+        }
+        _status.stringValue=@"This pack is missing. Download it again."; [self manageLanguages:nil]; return;
+    }
+    if (![selection hasPrefix:@"apple:"]) return;
+    NSString *identifier=[selection substringFromIndex:6];
     _recognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:identifier]];
     // Never start system audio (and never send it elsewhere) if offline speech is unavailable.
     if (!_recognizer || !_recognizer.supportsOnDeviceRecognition) {
@@ -287,8 +440,21 @@ static NSString *CaptionTail(NSString *text) {
     }];
 }
 
+- (void)beginPack:(CaptionletPack *)pack {
+    _starting=YES; _generation++; NSUInteger generation=_generation;
+    [self updateControls];
+    _status.stringValue=@"Preparing downloaded offline model; no audio capture yet.";
+    NSURL *library=[[[NSBundle mainBundle] privateFrameworksURL] URLByAppendingPathComponent:@"libvosk.dylib"];
+    _vosk=[[VoskCaptionSession alloc] initWithLibraryURL:library];
+    [_vosk prepareModel:[_packs modelURL:pack] completion:^(NSError *error) {
+        if (self->_generation!=generation || !self->_starting) return;
+        if (error) { [self stopWithMessage:error.localizedDescription]; return; }
+        [self startAuthorized];
+    }];
+}
+
 - (void)startAuthorized {
-    if (!_recognizer.supportsOnDeviceRecognition || !_recognizer.isAvailable) {
+    if (!_vosk && (!_recognizer.supportsOnDeviceRecognition || !_recognizer.isAvailable)) {
         [self stopWithMessage:@"On-device recognition is currently unavailable. Try again when the language is available; no audio was captured."];
         return;
     }
@@ -300,8 +466,10 @@ static NSString *CaptionTail(NSString *text) {
         [self stopWithMessage:error.localizedDescription ?: @"Could not open system audio. Check system audio recording permission."];
         return;
     }
-    _format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:_tap.sampleRate channels:1];
-    if (!_format) { [self stopWithMessage:@"Cannot use this audio format."]; return; }
+    if (!_vosk) {
+        _format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:_tap.sampleRate channels:1];
+        if (!_format) { [self stopWithMessage:@"Cannot use this audio format."]; return; }
+    }
     _starting = NO;
     _capturing = YES;
     _consecutiveErrors = 0;
@@ -311,7 +479,20 @@ static NSString *CaptionTail(NSString *text) {
     _lastCaption = _started;
     [self updateControls];
     _status.stringValue = @"On · listening to system playback only. Waiting for speech…";
-    if (![self startSpeechTask]) return;
+    if (_vosk) {
+        NSUInteger generation=_generation;
+        BOOL ok=[_vosk startWithRing:_tap.ring sampleRate:_tap.sampleRate caption:^(NSString *text) {
+            if (self->_generation!=generation || !self->_capturing) return;
+            NSString *hypothesis=CaptionTail(text);
+            if (hypothesis.length && ![hypothesis isEqual:self->_lastHypothesis]) {
+                self->_lastHypothesis=hypothesis; [self showCaption:hypothesis];
+                self->_lastCaption=NSProcessInfo.processInfo.systemUptime;
+            }
+        } failure:^(NSString *message) {
+            if (self->_generation==generation && self->_capturing) [self stopWithMessage:message];
+        }];
+        if (!ok) { [self stopWithMessage:@"Could not initialize the language pack for this audio format."]; return; }
+    } else if (![self startSpeechTask]) return;
 
     _timer = [NSTimer timerWithTimeInterval:0.12 target:self selector:@selector(drain:) userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
@@ -387,8 +568,9 @@ static NSString *CaptionTail(NSString *text) {
         return;
     }
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-    if (!_rolling && now - _taskStarted >= RotationInterval) [self scheduleRollAfter:0.0];
-    if (_request && !_rolling) {
+    if (_vosk) { if (atomic_load_explicit(&ring->readPos,memory_order_relaxed)>0) _everReceivedFrames=YES; }
+    else if (!_rolling && now - _taskStarted >= RotationInterval) [self scheduleRollAfter:0.0];
+    if (!_vosk && _request && !_rolling) {
         // Drain enough for two timer intervals. Bounded work per tick, independent of input callback.
         AVAudioFrameCount chunk = (AVAudioFrameCount)ceil(_tap.sampleRate * 0.25);
         NSUInteger loops = 0;
@@ -423,6 +605,8 @@ static NSString *CaptionTail(NSString *text) {
     _capturing = NO;
     _rolling = NO;
     [_timer invalidate]; _timer = nil;
+    if (_tap.ring) atomic_store_explicit(&_tap.ring->accepting,false,memory_order_release);
+    [_vosk stop]; _vosk=nil;
     [_tap stop]; _tap = nil; // Stop audio ingestion and free/zero the ring before ending recognition.
     [_request endAudio]; [_task cancel];
     _request = nil; _task = nil; _recognizer = nil; _format = nil; _lastHypothesis = nil;

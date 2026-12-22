@@ -14,17 +14,24 @@ case "$sdk_version" in 14.[23456789]*|14.[1-9][0-9]*|1[5-9].*|[2-9][0-9].*) ;; *
   echo "macOS 14.2 or newer SDK required (found $sdk_version)." >&2; exit 2;;
 esac
 ./scripts/test.sh
-mkdir -p build/Captionlet.app/Contents/MacOS build/Captionlet.app/Contents/Resources
-cp Resources/Info.plist build/Captionlet.app/Contents/Info.plist
-xcrun --sdk macosx clang -std=c11 -O2 -Wall -Wextra -c Sources/AudioRing.c -mmacosx-version-min=14.2 -o build/AudioRing.o
+./scripts/prepare-vosk.sh
+output="${CAPTIONLET_BUILD_DIR:-build}"
+app="$output/Captionlet.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
+cp Resources/Info.plist "$app/Contents/Info.plist"
+cp Resources/Captionlet.icns Resources/captionlet-menubar-template*.png "$app/Contents/Resources/"
+cp -R Resources/ThirdParty "$app/Contents/Resources/"
+cp build/vendor/extracted/libvosk.dylib "$app/Contents/Frameworks/libvosk.dylib"
+xcrun --sdk macosx clang -std=c11 -O2 -Wall -Wextra -c Sources/AudioRing.c -mmacosx-version-min=14.2 -o "$output/AudioRing.o"
 xcrun --sdk macosx clang -O2 -fobjc-arc -fblocks -Wall -Wextra -mmacosx-version-min=14.2 \
-  Sources/main.m Sources/SystemAudioTap.m build/AudioRing.o \
-  -framework AppKit -framework Foundation -framework CoreAudio -framework AudioToolbox -framework AVFoundation -framework Speech -framework QuartzCore \
-  -o build/Captionlet.app/Contents/MacOS/Captionlet
+  Sources/main.m Sources/SystemAudioTap.m Sources/LanguagePacks.m Sources/PackArchive.m Sources/VoskCaptionSession.m "$output/AudioRing.o" \
+  -framework AppKit -framework Foundation -framework CoreAudio -framework AudioToolbox -framework AVFoundation -framework Speech -framework QuartzCore -lz \
+  -o "$app/Contents/MacOS/Captionlet"
 # Local personal test build: ad-hoc signing only, not a notarized internet distribution.
-codesign --force --sign - build/Captionlet.app
-codesign --verify --strict build/Captionlet.app
-plutil -lint build/Captionlet.app/Contents/Info.plist
-ditto -c -k --keepParent build/Captionlet.app build/Captionlet-macOS.zip
-echo "Built $(pwd)/build/Captionlet.app and Captionlet-macOS.zip (local architecture: $(uname -m))."
-echo "The app does not start capture on launch. Open it and choose Preview or Start."
+codesign --force --sign - "$app/Contents/Frameworks/libvosk.dylib"
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+plutil -lint "$app/Contents/Info.plist"
+ditto -c -k --keepParent "$app" "$output/Captionlet-macOS.zip"
+echo "Built $(pwd)/$app and $output/Captionlet-macOS.zip (local architecture: $(uname -m))."
+echo "The app does not start capture on launch. Downloads require explicit selection."

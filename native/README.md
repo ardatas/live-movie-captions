@@ -1,62 +1,89 @@
-# Captionlet — native macOS prototype
+# Captionlet — native macOS v0.2 prototype
 
-Same-language live subtitles for audio playing on your Mac. Captionlet is the provisional product name; the application bundle identifier is intentionally stable (`com.ardatas.live-movie-captions`).
+Same-language live subtitles for audio playing on your Mac. Captionlet is the working product name, and the stable application bundle identifier is `com.ardatas.live-movie-captions`.
 
-**Status: local macOS prototype.** The source built successfully with the macOS 15.5 SDK on an Apple Silicon Mac running macOS 15.6.1. The ad-hoc signature, bundle plist, and portable audio-buffer tests passed. The app has not been launched or given capture permissions, so actual playback audio, on-device recognition, fullscreen behavior, and TCC prompts still require an explicit user-led test. The browser prototype remains separate at the repository root.
+## Get started
+
+On first launch, **Language packs** opens. Select **Download** next to one or more spoken languages:
+
+| Captionlet pack | Approx. download |
+| --- | ---: |
+| Deutsch | 45 MB |
+| English (US) | 40 MB |
+| Türkçe | 35 MB |
+| Français | 41 MB |
+| Español | 39 MB |
+| Italiano | 48 MB |
+
+Each download is explicit; nothing downloads automatically. Once installation completes, select the language marked **Captionlet pack** in the main window (a newly installed pack is selected automatically). Offline packs need system audio permission only when you click **Start captions**. **Manage languages…** is available later in the controls, application menu, and menu-bar menu. **Delete** removes the actual packs from this Mac, after you confirm. **Remove incomplete** handles a damaged previous installation. Download/pack management is disabled while captions are active. Sizes are upstream approximate compressed sizes; installed files are larger.
+
+Apple's separate **Apple (system)** languages use its on-device recognizer and may require Speech Recognition authorization as well. On macOS 14/15, Apple manages those models, and Captionlet cannot download or delete them via a public API. The newer macOS 26+ `AssetInventory` manages system reservations/releases, not app-owned model files or guaranteed immediate disk deletion. Captionlet does not pretend otherwise. Available Apple locales are listed separately, and a request is always required to stay on-device; unsupported/unavailable recognizers fail closed.
 
 ## What it does
 
-- A small control window and menu-bar CC button. You choose the spoken language and explicitly Start or Stop.
+- A small control window, original menu-bar badge and explicit Start/Stop.
 - A floating, click-through, two-line subtitle panel on the main display. It tries to join full-screen Spaces; behavior can vary with display arrangement and individual apps.
 - `Preview overlay` shows sample text for four seconds without capturing audio.
 - Only a private Core Audio global output mix is tapped, not the microphone, display pixels, app contents, or keyboard.
-- Same-language Speech recognition, with no translation. It refuses to start if the selected recognizer doesn't support offline recognition and every request explicitly requires it.
-- Appless playback output continues normally: Captionlet does not switch devices, mute, install drivers, inject into other apps or access video.
-- No transcript history, cloud ASR, telemetry, stored audio files or network fallback in this prototype. The short in-memory audio ring is bounded and drained; on Stop the tap is gated off, torn down and the ring wiped. OS speech resources are canceled.
+- Same-language recognition from installed Captionlet packs (Vosk), or Apple's on-device Speech framework. No translation or remote fallback.
+- Playback output continues normally: Captionlet does not switch devices, mute, install drivers, inject into other apps or access video.
+- No transcript history, cloud ASR, telemetry or stored audio files. The short in-memory audio ring is bounded and drained; on Stop the tap is gated off, torn down and the ring wiped. Recognition resources are canceled/freed.
+- Network activity is limited to explicit model downloads; recognition does not need a connection after pack installation.
 
-## Requirements
+## Requirements and reproducible build
 
-- macOS **14.2+**, a Mac with a supported on-device Speech Recognition language.
-- Xcode or Apple Command Line Tools with a macOS 14.2+ SDK for local compilation.
-- macOS System Audio Recording and Speech Recognition permission, prompted on first explicit Start. There is no microphone, screen recording, Accessibility, camera or automation permission request.
-- No external dependencies/API keys. No network request by the application to a speech provider. macOS itself may manage availability of on-device language assets; if local recognition is unavailable the app stops rather than fallback.
+- macOS **14.2+**, Xcode or Apple Command Line Tools with a macOS 14.2+ SDK.
+- macOS System Audio Recording permission on the first explicit Start. Apple system recognition also asks for Speech Recognition permission; Captionlet packs do not. No microphone, screen recording, Accessibility, camera or automation permission request.
+- No API keys. The first local build retrieves the **pinned Vosk 0.3.44 universal2 runtime**, about 4.7 MB, from the official PyPI release; its published SHA-256 is checked on every build. The engine is bundled locally and no language weights are bundled. The build reuses an existing verified engine cache; no model download occurs at build time.
 
-## Build a local app
-
-On the target Mac, open Terminal in this folder. Run:
+From Terminal in this folder:
 
 ```sh
-./scripts/test.sh
 ./scripts/build-macos.sh
 open build/Captionlet.app
 ```
 
-The build produces `build/Captionlet.app` and `build/Captionlet-macOS.zip` for the target Mac's CPU. It is an ad-hoc-signed **local test build**, not Developer ID signed/notarized distribution. For sharing beyond personal testing, set up Apple's proper distribution/signing process; do not bypass Gatekeeper. The command does not install dependencies, change system settings, or capture audio.
+This produces `build/Captionlet.app` and `build/Captionlet-macOS.zip` for the target Mac's CPU. To keep an earlier build intact:
 
-The bundled build script compiles on macOS; Linux can only run the portable tests. This local build is arm64. Actual playback-audio permission and live speech behavior still require a Mac test.
+```sh
+CAPTIONLET_BUILD_DIR=build/v0.2 ./scripts/build-macos.sh
+open build/v0.2/Captionlet.app
+```
 
-## Test without capturing personal audio
+The app is ad-hoc-signed for local testing, not Developer ID signed/notarized distribution. For sharing beyond personal testing, set up Apple's proper distribution/signing process; do not bypass Gatekeeper. Opening the app does not start capture or download a pack.
 
-1. Close media, meetings, notifications and other audio before launching. Build and launch the app; do **not** click Start yet.
-2. On launch, confirm the status is Off. Choose Preview overlay. Confirm it appears and clears within four seconds, no audio indicator/permission prompt, no click interception.
-3. For an explicit opt-in synthetic test only: prepare a short known speech clip yourself. Choose the spoken language, click Start, grant only the native permissions if comfortable, and play the clip using your usual player. Verify intelligibility, latency, speaker output unchanged, no microphone or screen permission request. If your language is unsupported, the app must fail closed.
-4. Click Stop. Verify captions vanish immediately, no further displayed text, audio indicator ends. Try two start/stop cycles, closing the controls while captioning, and stopping via menu bar.
-5. For a sustained test, use a synthetic 90-second speech clip, check continuity across the 45-second recognition rollover and the absence of growing memory/backlog. Try an output-device route change separately; restart if needed. No real-world continuous capture or distribution before these tests.
-6. Quit and verify capture cannot continue. Ensure a fresh launch is always Off. Check offline playback while disconnected from networking to confirm local behavior if the language model is installed.
+## Language storage and download integrity
 
-## Architecture / limitations
+Captionlet-owned packs live in `~/Library/Application Support/Captionlet/LanguagePacks/` in their versioned directories. Downloads use the official Vosk catalog's HTTPS endpoints, ephemeral URLSession, destination host/path checks, bounded compressed/uncompressed sizes, ZIP CRC and header verification, path traversal/symlink/duplicate rejection, and temporary staging. A local SHA-256 receipt records what was downloaded. Upstream does not publish per-pack SHA-256 digests in its model catalog, so this receipt is not a publisher-authenticated checksum. The app does not silently fall back to another source, run model files as scripts, or transmit audio. The official Vosk engine's published wheel checksum is pinned separately.
 
-`SystemAudioTap` creates a mono global process tap and private aggregate device. It reads Core Audio's actual PCM format, stops for unsupported layouts, and never opens hardware inputs. Hardware callback copies float samples into a bounded lock-free SPSC ring. A main-thread timer passes PCM frames to an on-device `SFSpeechAudioBufferRecognitionRequest`; partial transcription hypotheses become a recent rolling caption. Sessions restart approximately every 45 seconds. Caption quality and timing depend on the language model, speech/music mix and hardware. Mixed simultaneous speakers, unsupported languages, protected playback, device changes, and full-screen overlays are not guaranteed. Short session rollover gaps/revisions are possible; exact latency is unmeasured.
+Model weights are not committed here. Vosk, Kaldi, OpenFst and the six upstream catalog entries are Apache-2.0 licensed; see bundled `Resources/ThirdParty/` and the official model catalog.
 
-This MVP deliberately avoids a virtual driver, screen-capture fallback and microphone fallback. It does not claim to intercept DRM-protected audio; respect service and OS restrictions. If OS playback isn't exposed to the documented audio-only API, no captions are generated for it.
+## Verified testing / runtime scope
 
-## Portable check
+**Native v0.2 successfully built on an Apple Silicon Mac running macOS 15.6.1 (SDK 15.5).** Portable queue tests, code signature, bundle plist and ZIP integrity passed.
 
 ```sh
 ./scripts/test.sh
+./scripts/test-packs.sh
 ```
 
-Tests cover empty queue, ring wrap, overflow without overwrite, unsigned-counter rollover, recording gate, 60,000 concurrent ordered samples, disposal, and privacy declarations. They run on Linux/macOS with a C11 compiler. The macOS AppKit/Speech/CoreAudio implementation requires the SDK and cannot be compiled or runtime-tested by those portable tests.
+Tests cover empty queue, ring wrap, overflow without overwrite, unsigned-counter rollover, recording gate, 60,000 concurrent ordered samples, disposal, privacy declarations, safe extraction, traversal/symlink/case-duplicate/CRC rejection, installed-model detection and real directory deletion.
+
+Optional **explicit** developer integration test:
+
+```sh
+./scripts/test-packs.sh --download-smoke-test
+```
+
+This downloads the official English model into an isolated temporary test folder, validates and installs it, creates a synthetic speech file without playback, processes its 48 kHz mono samples locally through the Vosk worker, then removes the actual model directory and temporary files. This integration test passed: "the quick brown fox jumps over the lazy dog this is a local caption test" was recognized. No personal data, playback audio, microphone, system audio recording permission or persistent language assets were accessed. English is verified end-to-end in this test; the other five catalog models are not yet runtime-verified.
+
+**Live playback capture/permission prompts, overlay behavior in live apps, full-screen behavior, and end-to-end subtitle latency are still unverified.** For a user-led test, close unrelated audio sources; launch Captionlet Off, try Preview, install/select a language, and explicitly Start. Use only a consented test clip. Check captions, unchanged playback output, no microphone/screen permission, and macOS capture indicator disappearing on Stop. Test a 90-second clip and two start/stop cycles. Quit before testing a different output route.
+
+## Architecture / limitations
+
+`SystemAudioTap` creates a mono global process tap and private aggregate device. It reads Core Audio's actual PCM format, stops for unsupported layouts, and never opens hardware inputs. Hardware callback copies float samples into a bounded lock-free SPSC ring. With a Captionlet pack, an isolated serial recognition worker consumes PCM samples and returns partial/final hypotheses, then releases the loaded model on stop. With Apple speech, a main-thread timer passes PCM frames to an on-device `SFSpeechAudioBufferRecognitionRequest`; sessions rotate roughly every 45 seconds. Caption quality/timing depend on language model, speech/music mix and hardware. Mixed simultaneous speakers, unsupported languages, protected playback, device changes, and full-screen overlays are not guaranteed. Short session rollover gaps/revisions are possible on the Apple engine; exact live latency is unmeasured.
+
+This MVP deliberately avoids a virtual driver, screen-capture fallback and microphone fallback. It does not claim to intercept DRM-protected audio; respect service and OS restrictions. If OS playback isn't exposed to the documented audio-only API, no captions are generated for it.
 
 ## Primary references
 
@@ -65,3 +92,6 @@ Tests cover empty queue, ring wrap, overflow without overwrite, unsigned-counter
 - [Apple: audio-only permission usage description](https://developer.apple.com/documentation/bundleresources/information-property-list/nsaudiocaptureusagedescription)
 - [Apple: require on-device recognition](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition)
 - [Apple: supports on-device recognition](https://developer.apple.com/documentation/speech/sfspeechrecognizer/supportsondevicerecognition)
+- [Apple: system-managed AssetInventory](https://developer.apple.com/documentation/speech/assetinventory)
+- [Vosk: official model catalog](https://alphacephei.com/vosk/models)
+- [Vosk: pinned macOS runtime release](https://pypi.org/project/vosk/0.3.44/#files)

@@ -1,0 +1,15 @@
+Captionlet optionally uses the Vosk offline speech recognition engine.
+Vosk API copyright 2020–2022 Alpha Cephei Inc. Licensed under Apache License 2.0.
+https://github.com/alphacep/vosk-api
+The bundled macOS runtime is from the unmodified Vosk 0.3.44 universal2 PyPI release,
+except the library is extracted from the wheel and re-signed locally for the app bundle.
+
+Vosk incorporates the Kaldi speech recognition toolkit and OpenFst.
+Copyright their respective authors; both are distributed under Apache License 2.0.
+https://github.com/kaldi-asr/kaldi
+https://www.openfst.org/
+
+Language model packs are downloaded separately from the Vosk project's official model
+catalog (https://alphacephei.com/vosk/models). The six catalog entries in this
+prototype are identified by their upstream version and listed as Apache License 2.0.
+No model weights are included in this repository or base application.
