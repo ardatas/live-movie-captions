@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
+  <title id="title">Captionlet app icon</title>
+  <rect x="76" y="76" width="872" height="872" rx="194" fill="#F7F8F6" stroke="#D7E1D9" stroke-width="5"/>
+  <rect x="170" y="301" width="684" height="422" rx="127" fill="#19221D"/>
+  <path d="M296 481H624M296 579H552" fill="none" stroke="#F7F8F6" stroke-width="60" stroke-linecap="round"/>
+  <circle cx="724" cy="409" r="36" fill="#68D8AA"/>
+</svg>
