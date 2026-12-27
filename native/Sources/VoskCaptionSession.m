@@ -59,7 +59,7 @@ typedef void (*SetLogLevel)(int);
     });
 }
 
-- (BOOL)startWithRing:(AudioRing *)ring sampleRate:(double)sampleRate caption:(void (^)(NSString *))caption failure:(void (^)(NSString *))failure {
+- (BOOL)startWithRing:(AudioRing *)ring sampleRate:(double)sampleRate caption:(void (^)(NSString *,BOOL))caption failure:(void (^)(NSString *))failure {
     if (!ring || sampleRate<16000 || sampleRate>192000 || !isfinite(sampleRate)) return NO;
     __block BOOL ok=NO;
     dispatch_sync(_worker, ^{
@@ -97,8 +97,9 @@ typedef void (*SetLogLevel)(int);
                     NSData *bytes=[NSData dataWithBytes:json length:strlen(json)];
                     NSDictionary *result=[NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL];
                     NSString *text=[result isKindOfClass:NSDictionary.class]?result[status==1?@"text":@"partial"]:nil;
-                    if ([text isKindOfClass:NSString.class] && text.length)
-                        dispatch_async(dispatch_get_main_queue(),^{ caption(text); });
+                    BOOL isFinal=status==1;
+                    if ([text isKindOfClass:NSString.class] && (text.length || isFinal))
+                        dispatch_async(dispatch_get_main_queue(),^{ caption(text,isFinal); });
                 }
             }
         });

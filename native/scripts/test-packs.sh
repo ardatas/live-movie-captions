@@ -22,6 +22,10 @@ with zipfile.ZipFile(root/'crc.zip','w',compression=zipfile.ZIP_STORED) as z: z.
 p=root/'crc.zip'; data=p.read_bytes(); p.write_bytes(data.replace(b'payload',b'changed',1))
 PY
 "$tmp/pack-test" "$tmp"
+# Exercise the actual Vosk callback adapter with a deterministic ABI fixture.
+xcrun clang -std=c17 -Wall -Wextra -Werror -dynamiclib Tests/vosk_result_fixture.c -o "$tmp/libvosk-fixture.dylib"
+xcrun clang -O2 -fobjc-arc -fblocks -ISources Tests/vosk_result_boundary_test.m Sources/VoskCaptionSession.m Sources/CaptionTextFilter.m "$tmp/ring.o" -framework Foundation -o "$tmp/vosk-boundary-test"
+"$tmp/vosk-boundary-test" "$tmp/libvosk-fixture.dylib"
 # Explicit developer integration test only. Downloads ~40 MB English model into
 # the temporary test directory, generates synthetic speech file (no playback),
 # decodes, removes the model, then removes all temporary data on exit.

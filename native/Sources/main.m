@@ -5,6 +5,7 @@
 #import "SystemAudioTap.h"
 #import "LanguagePacks.h"
 #import "VoskCaptionSession.h"
+#import "CaptionTextFilter.h"
 #include <math.h>
 #include <stdio.h>
 #include <dispatch/dispatch.h>
@@ -13,19 +14,6 @@ static NSString *const AppName = @"Captionlet";
 static NSString *const DefaultLocale = @"de-DE";
 static const NSTimeInterval RotationInterval = 45.0;
 static const NSTimeInterval CaptionIdleSeconds = 5.0;
-static NSString *CaptionTail(NSString *text) {
-    // Composed-character safe: retain just the recent part of an evolving hypothesis.
-    NSArray<NSString *> *parts = [text componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSMutableArray<NSString *> *words = [NSMutableArray array];
-    for (NSString *word in parts) if (word.length) [words addObject:word];
-    NSUInteger start = words.count > 16 ? words.count - 16 : 0;
-    NSString *tail = [[words subarrayWithRange:NSMakeRange(start, words.count - start)] componentsJoinedByString:@" "];
-    if (tail.length > 200) {
-        NSRange range = [tail rangeOfComposedCharacterSequencesForRange:NSMakeRange(tail.length - 200, 200)];
-        tail = [tail substringWithRange:range];
-    }
-    return tail;
-}
 
 @interface CaptionApp : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @end
@@ -58,7 +46,7 @@ static NSString *CaptionTail(NSString *text) {
     NSTimer *_timer;
     NSTimeInterval _taskStarted;
     NSTimeInterval _lastCaption;
-    NSString *_lastHypothesis;
+    CaptionTextFilter *_captionFilter;
     NSTimeInterval _started;
     NSUInteger _generation;
     NSUInteger _recognitionEpoch;
@@ -79,6 +67,7 @@ static NSString *CaptionTail(NSString *text) {
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
+    _captionFilter=[CaptionTextFilter new];
     _packs=[LanguagePacks new];
     __weak CaptionApp *weakSelf=self;
     _packs.changed=^{ [weakSelf packStateChanged]; };
@@ -481,11 +470,11 @@ static NSString *CaptionTail(NSString *text) {
     _status.stringValue = @"On · listening to system playback only. Waiting for speech…";
     if (_vosk) {
         NSUInteger generation=_generation;
-        BOOL ok=[_vosk startWithRing:_tap.ring sampleRate:_tap.sampleRate caption:^(NSString *text) {
+        BOOL ok=[_vosk startWithRing:_tap.ring sampleRate:_tap.sampleRate caption:^(NSString *text, BOOL isFinal) {
             if (self->_generation!=generation || !self->_capturing) return;
-            NSString *hypothesis=CaptionTail(text);
-            if (hypothesis.length && ![hypothesis isEqual:self->_lastHypothesis]) {
-                self->_lastHypothesis=hypothesis; [self showCaption:hypothesis];
+            NSString *hypothesis=[self->_captionFilter acceptText:text isFinal:isFinal];
+            if (hypothesis) {
+                [self showCaption:hypothesis];
                 self->_lastCaption=NSProcessInfo.processInfo.systemUptime;
             }
         } failure:^(NSString *message) {
@@ -510,7 +499,7 @@ static NSString *CaptionTail(NSString *text) {
     _request.shouldReportPartialResults = YES;
     _request.taskHint = SFSpeechRecognitionTaskHintDictation;
     _taskStarted = NSProcessInfo.processInfo.systemUptime;
-    _lastHypothesis = nil;
+    [_captionFilter reset];
     _rolling = NO;
     __weak CaptionApp *weakSelf = self;
     _task = [_recognizer recognitionTaskWithRequest:_request resultHandler:^(SFSpeechRecognitionResult *result, NSError *error) {
@@ -518,9 +507,8 @@ static NSString *CaptionTail(NSString *text) {
             CaptionApp *self = weakSelf;
             if (!self || !self->_capturing || self->_recognitionEpoch != epoch) return;
             if (result) {
-                NSString *hypothesis = CaptionTail(result.bestTranscription.formattedString);
-                if (hypothesis.length && ![hypothesis isEqualToString:self->_lastHypothesis]) {
-                    self->_lastHypothesis = hypothesis;
+                NSString *hypothesis = [self->_captionFilter acceptText:result.bestTranscription.formattedString isFinal:result.isFinal];
+                if (hypothesis) {
                     [self showCaption:hypothesis];
                     self->_lastCaption = NSProcessInfo.processInfo.systemUptime;
                     self->_consecutiveErrors = 0;
@@ -609,7 +597,7 @@ static NSString *CaptionTail(NSString *text) {
     [_vosk stop]; _vosk=nil;
     [_tap stop]; _tap = nil; // Stop audio ingestion and free/zero the ring before ending recognition.
     [_request endAudio]; [_task cancel];
-    _request = nil; _task = nil; _recognizer = nil; _format = nil; _lastHypothesis = nil;
+    _request = nil; _task = nil; _recognizer = nil; _format = nil; [_captionFilter reset];
     [self showCaption:nil];
     [self updateControls];
     _status.stringValue = message ?: @"Off. No audio is being captured.";

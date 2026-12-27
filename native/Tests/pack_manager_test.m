@@ -59,7 +59,7 @@ static void DownloadAndDecode(NSURL *root,NSURL *library,NSURL *audioURL) {
     AudioRing ring; Check(AudioRingInit(&ring,262144),@"synthetic ring");
     __block NSString *recognized=@"";
     __block NSString *failure=nil;
-    BOOL started=[session startWithRing:&ring sampleRate:audio.processingFormat.sampleRate caption:^(NSString *text){ recognized=text; } failure:^(NSString *message){ failure=message; }];
+    BOOL started=[session startWithRing:&ring sampleRate:audio.processingFormat.sampleRate caption:^(NSString *text, BOOL isFinal){ (void)isFinal; if (text.length) recognized=text; } failure:^(NSString *message){ failure=message; }];
     Check(started,@"start local engine from synthetic ring");
     while (audio.framePosition<audio.length) {
         Check([audio readIntoBuffer:buffer error:&error],error.localizedDescription?:@"read speech");
