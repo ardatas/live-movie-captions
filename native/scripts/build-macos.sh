@@ -24,7 +24,7 @@ cp -R Resources/ThirdParty "$app/Contents/Resources/"
 cp build/vendor/extracted/libvosk.dylib "$app/Contents/Frameworks/libvosk.dylib"
 xcrun --sdk macosx clang -std=c11 -O2 -Wall -Wextra -c Sources/AudioRing.c -mmacosx-version-min=14.2 -o "$output/AudioRing.o"
 xcrun --sdk macosx clang -O2 -fobjc-arc -fblocks -Wall -Wextra -mmacosx-version-min=14.2 \
-  Sources/main.m Sources/SystemAudioTap.m Sources/LanguagePacks.m Sources/PackArchive.m Sources/VoskCaptionSession.m "$output/AudioRing.o" \
+  Sources/main.m Sources/SystemAudioTap.m Sources/LanguagePacks.m Sources/PackArchive.m Sources/VoskCaptionSession.m Sources/CaptionTextFilter.m "$output/AudioRing.o" \
   -framework AppKit -framework Foundation -framework CoreAudio -framework AudioToolbox -framework AVFoundation -framework Speech -framework QuartzCore -lz \
   -o "$app/Contents/MacOS/Captionlet"
 # Local personal test build: ad-hoc signing only, not a notarized internet distribution.
